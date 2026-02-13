@@ -1,0 +1,391 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<title>Gestion Financière Chantier</title>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.5.29/jspdf.plugin.autotable.min.js"></script>
+
+<style>
+body{
+ font-family:Segoe UI,Arial;
+ background:#eef2f5;
+ margin:0;
+ color:#263238;
+}
+header{
+ background:linear-gradient(90deg,#1b5e20,#2e7d32);
+ color:white;
+ padding:20px;
+ text-align:center;
+}
+.container{
+ max-width:1500px;
+ margin:20px auto;
+ background:white;
+ padding:20px;
+ border-radius:12px;
+ box-shadow:0 5px 15px rgba(0,0,0,.1);
+}
+.flex{
+ display:flex;
+ gap:10px;
+ flex-wrap:wrap;
+ margin-bottom:10px;
+}
+input,select,button{
+ padding:10px;
+ font-size:14px;
+ border-radius:6px;
+ border:1px solid #ccc;
+}
+button{
+ background:#2e7d32;
+ color:white;
+ border:none;
+ cursor:pointer;
+}
+button:hover{opacity:0.85;}
+table{
+ width:100%;
+ border-collapse:collapse;
+ margin-top:10px;
+}
+th,td{
+ border:1px solid #ddd;
+ padding:8px;
+ text-align:center;
+}
+th{
+ background:#263238;
+ color:white;
+}
+.recu-cell{
+ cursor:pointer;
+ color:#1565c0;
+ font-weight:bold;
+}
+.recu-cell:hover{text-decoration:underline;}
+.stat{
+ font-weight:bold;
+ padding:12px;
+ border-radius:10px;
+ margin-top:15px;
+}
+.redbg{background:#ffebee;color:#c62828}
+.greenbg{background:#e8f5e9;color:#2e7d32}
+</style>
+</head>
+
+<body>
+
+<header>
+<h2>GESTION FINANCIÈRE – CHANTIER DE MBALLING</h2>
+<h3>CONSTRUCTION D’UN APPARTEMENT</h3>
+</header>
+
+<div class="container">
+
+<div class="flex">
+<input id="compteNom" placeholder="Nom du compte">
+<button onclick="ajouterCompte()">Ajouter Compte</button>
+<select id="compteSelect" onchange="chargerCompte()"></select>
+</div>
+
+<div class="flex">
+<input type="date" id="dateOp">
+<select id="type">
+<option value="entree">Entrée</option>
+<option value="sortie">Sortie</option>
+</select>
+<input id="motif" placeholder="Motif">
+<input id="montant" type="number" placeholder="Montant FCFA">
+<button onclick="ajouter()">Ajouter</button>
+<button onclick="exportPDF()">PDF Compte</button>
+</div>
+
+<div class="flex">
+<button onclick="exportHistoriquePDF()">📄 PDF Historique</button>
+<button onclick="exportLocalStorage()">💾 Export JSON</button>
+<button onclick="importLocalStorage()">📂 Import JSON</button>
+<button onclick="viderDonnees()">🗑️ Tout supprimer</button>
+</div>
+
+<h3>📊 Historique global du chantier</h3>
+
+<table>
+<thead>
+<tr>
+<th>Compte</th>
+<th>Date</th>
+<th>Type</th>
+<th>Motif</th>
+<th>Montant</th>
+<th>Reçu</th>
+<th>Actions</th>
+</tr>
+</thead>
+<tbody id="historiqueGlobal"></tbody>
+</table>
+
+<div id="rapport"></div>
+
+</div>
+
+<input type="file" id="fileHidden" accept=".png,.jpg,.jpeg,.pdf" style="display:none">
+<input type="file" id="fileImport" accept=".json" style="display:none">
+
+<script>
+const ADMIN_PASSWORD="1234";
+
+// ===== FORMAT =====
+function formatFCFA(n){
+ return n.toLocaleString("fr-FR").replace(/\s/g,".");
+}
+
+function checkPassword(){
+ let p=prompt("Mot de passe requis :");
+ if(p!==ADMIN_PASSWORD){
+  alert("Mot de passe incorrect");
+  return false;
+ }
+ return true;
+}
+
+// ===== DATA =====
+let comptes=JSON.parse(localStorage.getItem("chantier_mballing_data"))||{};
+let current="";
+
+function save(){
+ localStorage.setItem("chantier_mballing_data",JSON.stringify(comptes));
+ afficher();
+}
+
+// ===== COMPTES =====
+function ajouterCompte(){
+ let n=compteNom.value.trim();
+ if(!n) return alert("Nom requis");
+ if(!comptes[n]) comptes[n]=[];
+ current=n;
+ compteNom.value="";
+ remplir();
+ save();
+}
+
+function remplir(){
+ compteSelect.innerHTML="";
+ Object.keys(comptes).forEach(c=>{
+  compteSelect.innerHTML+=`<option>${c}</option>`;
+ });
+ if(current) compteSelect.value=current;
+}
+
+function chargerCompte(){
+ current=compteSelect.value;
+}
+
+// ===== OPERATIONS =====
+function ajouter(){
+ if(!current) return alert("Sélectionnez un compte");
+ if(!dateOp.value||!motif.value||!montant.value) return alert("Champs manquants");
+
+ comptes[current].push({
+  date:dateOp.value,
+  type:type.value,
+  motif:motif.value,
+  montant:parseFloat(montant.value),
+  recu:null,
+  recuType:null
+ });
+
+ dateOp.value="";motif.value="";montant.value="";
+ save();
+}
+
+// ===== AFFICHAGE =====
+function afficher(){
+ let html="";
+ let totalEntree=0,totalSortie=0;
+
+ Object.keys(comptes).forEach(c=>{
+  comptes[c].forEach((l,i)=>{
+   if(l.type==="entree") totalEntree+=l.montant;
+   if(l.type==="sortie") totalSortie+=l.montant;
+
+   html+=`
+   <tr>
+    <td>${c}</td>
+    <td>${l.date}</td>
+    <td>${l.type}</td>
+    <td>${l.motif}</td>
+    <td>${formatFCFA(l.montant)}</td>
+    <td class="recu-cell" onclick="clicRecu('${c}',${i})">
+     ${l.recu?"👁️ Voir / 🔁 Modifier":"📎 Ajouter"}
+    </td>
+    <td>
+     <button onclick="modifier('${c}',${i})">✏️</button>
+     <button onclick="supprimer('${c}',${i})">🗑️</button>
+    </td>
+   </tr>`;
+  });
+ });
+
+ historiqueGlobal.innerHTML=html;
+
+ let solde=totalEntree-totalSortie;
+ rapport.innerHTML=`
+ <div class="stat greenbg">💰 TOTAL ENTRÉES : ${formatFCFA(totalEntree)} FCFA</div>
+ <div class="stat redbg">💸 TOTAL SORTIES : ${formatFCFA(totalSortie)} FCFA</div>
+ <div class="stat ${solde>=0?'greenbg':'redbg'}">📊 SOLDE : ${formatFCFA(solde)} FCFA</div>
+ `;
+}
+
+// ===== REÇUS =====
+function clicRecu(c,i){
+ let l=comptes[c][i];
+ if(!l.recu){
+  choisirFichier(c,i);
+ }else{
+  let choix=confirm("OK = Voir le reçu\nANNULER = Changer le reçu");
+  if(choix) voirRecu(c,i);
+  else choisirFichier(c,i);
+ }
+}
+
+function choisirFichier(c,i){
+ let input=document.getElementById("fileHidden");
+ input.click();
+ input.onchange=function(){
+  let file=input.files[0];
+  if(!file) return;
+  let r=new FileReader();
+  r.onload=function(){
+   comptes[c][i].recu=r.result;
+   comptes[c][i].recuType=file.type;
+   save();
+   input.value="";
+  };
+  r.readAsDataURL(file);
+ };
+}
+
+function voirRecu(c,i){
+ let r=comptes[c][i];
+ let w=window.open();
+ if(r.recuType.includes("pdf")){
+  w.document.write(`<iframe src="${r.recu}" width="100%" height="100%"></iframe>`);
+ }else{
+  w.document.write(`<img src="${r.recu}" style="max-width:100%">`);
+ }
+}
+
+// ===== EDIT / DELETE =====
+function supprimer(c,i){
+ if(!checkPassword()) return;
+ comptes[c].splice(i,1);
+ save();
+}
+
+function modifier(c,i){
+ if(!checkPassword()) return;
+ let l=comptes[c][i];
+ let d=prompt("Date",l.date); if(!d) return;
+ let t=prompt("Type (entree/sortie)",l.type); if(!t) return;
+ let m=prompt("Motif",l.motif); if(!m) return;
+ let a=prompt("Montant",l.montant); if(!a) return;
+ l.date=d; l.type=t; l.motif=m; l.montant=parseFloat(a);
+ save();
+}
+
+// ===== PDF =====
+function exportHistoriquePDF(){
+ const {jsPDF}=window.jspdf;
+ let pdf=new jsPDF();
+ let rows=[];
+ let total=0;
+
+ Object.keys(comptes).forEach(c=>{
+  comptes[c].forEach(l=>{
+   rows.push([c,l.date,l.type,l.motif,formatFCFA(l.montant)]);
+   if(l.type==="sortie") total+=l.montant;
+  });
+ });
+
+ pdf.text("HISTORIQUE CHANTIER MBALLING",105,15,{align:"center"});
+ pdf.autoTable({
+  startY:25,
+  head:[["Compte","Date","Type","Motif","Montant"]],
+  body:rows
+ });
+ pdf.text("TOTAL SORTIES : "+formatFCFA(total)+" FCFA",14,pdf.lastAutoTable.finalY+10);
+ pdf.save("historique_chantier.pdf");
+}
+
+function exportPDF(){
+ if(!current) return alert("Sélectionnez un compte");
+ const {jsPDF}=window.jspdf;
+ let pdf=new jsPDF();
+ let rows=[];
+ comptes[current].forEach(l=>{
+  rows.push([l.date,l.type,l.motif,formatFCFA(l.montant)]);
+ });
+ pdf.text("RAPPORT DU COMPTE : "+current,105,15,{align:"center"});
+ pdf.autoTable({
+  startY:25,
+  head:[["Date","Type","Motif","Montant"]],
+  body:rows
+ });
+ pdf.save("compte_"+current+".pdf");
+}
+
+// ===== EXPORT JSON =====
+function exportLocalStorage(){
+ let data = localStorage.getItem("chantier_mballing_data");
+ let blob = new Blob([data], {type:"application/json"});
+ let link = document.createElement("a");
+ link.href = URL.createObjectURL(blob);
+ link.download = "chantier_data.json";
+ link.click();
+}
+
+// ===== IMPORT JSON =====
+function importLocalStorage(){
+ let input=document.getElementById("fileImport");
+ input.click();
+ input.onchange=function(){
+  let file=input.files[0];
+  if(!file) return;
+  let r=new FileReader();
+  r.onload=function(){
+   try{
+    comptes=JSON.parse(r.result);
+    save();
+    remplir();
+    alert("Données restaurées avec succès !");
+   }catch(e){
+    alert("Fichier invalide !");
+   }
+  };
+  r.readAsText(file);
+ };
+}
+
+// ===== SUPPRIMER TOUT =====
+function viderDonnees(){
+ if(!checkPassword()) return;
+ if(confirm("Voulez-vous vraiment supprimer toutes les données ?")){
+  localStorage.removeItem("chantier_mballing_data");
+  comptes={};
+  remplir();
+  afficher();
+ }
+}
+
+// ===== INIT =====
+remplir();
+afficher();
+</script>
+
+</body>
+</html>
